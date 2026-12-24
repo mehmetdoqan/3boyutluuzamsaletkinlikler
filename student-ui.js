@@ -83,7 +83,7 @@ function plClose() {
 function plDestroy() { if (PL.vA) PL.vA.destroy(); if (PL.vB) PL.vB.destroy(); PL.vA = PL.vB = null; }
 function plTask(i) {
   SES.i = i; const t = getTask(SES.set.ids[i]);
-  Object.assign(PL, { screen: 'task', t, qs: stuQuestions(t), ans: {}, bad: [], checked: false, over: false, hint: false, fb: '', st: edBlank(), sel: null, color: 0, mode: 'add', hist: [], layer: t.maxH, t0: Date.now(), exitAsk: false });
+  Object.assign(PL, { screen: 'task', t, qs: stuQuestions(t), ans: {}, bad: [], checked: false, over: false, hint: false, fb: '', st: edBlank(), sel: null, color: 0, mode: 'add', hist: [], layer: N, t0: Date.now(), exitAsk: false });
   plRender();
 }
 function plBuildQ() { return PL.qs.find(q => q.k === 'build'); }
@@ -122,7 +122,7 @@ function plQHTML(q) {
 function plPanelHTML() {
   const t = PL.t, L = LEVELS[t.level - 1], s = SES.st[SES.i], last = SES.i === SES.set.ids.length - 1, lost = PL.over && s.out === 'x';
   const fb = PL.fb === 'ok' ? '<div class="fb ok">Harika! Hepsi doğru.</div>' : PL.fb === 'retry' ? '<div class="fb retry">Neredeyse! Kırmızı çerçeveli yerlere bir daha bak. Kalan hakkın: ' + (STU_MAX_TRIES - s.tries) + '</div>' : PL.fb === 'fail' ? '<div class="fb fail">Bu sefer olmadı. Doğru cevapları gösterdim.</div>' : '';
-  return '<div class="p-meta"><span class="pill l' + t.level + '">Seviye ' + t.level + ' · ' + L.age + '</span><span>' + esc(SKILL_BY[t.skill].name) + '</span></div><h2 class="p-prompt">' + esc(promptOf(t)) + '</h2>' +
+  return '<div class="p-meta"><span class="pill l' + t.level + '">Seviye ' + t.level + ' · ' + L.age + '</span><span>' + esc(SKILL_BY[t.skill].name) + '</span></div><h2 class="p-prompt">' + esc(stuPrompt(t)) + '</h2>' +
     PL.qs.map(plQHTML).join('') + (PL.hint ? '<div class="hintbox">' + esc(hintOf(t)) + '</div>' + viewsOf(t, true, false) : viewsOf(t, false, false)) +
     (lost ? '<div class="answer">' + answerOf(t) + '</div>' + viewsOf(t, true, true) : '') + fb +
     '<div class="p-actions">' + (PL.over ? '<button class="btn primary big" data-pl="next">' + (last ? 'Bitir' : 'Sonraki görev →') + '</button>' : '<button class="btn" data-pl="hint">' + (PL.hint ? 'İpucunu gizle' : 'İpucu') + '</button><button class="btn primary big" data-pl="check">Kontrol et</button>') + '</div>';
@@ -143,7 +143,7 @@ function plRender() {
   }
   const t = PL.t, hasB = !!plBuildQ(), hide = hideCubes(t);
   box.innerHTML = top + '<div class="play-main"><div class="play-stages"><div class="pstage"><div class="cap">' + (hide ? 'Görünüşler' : 'Yapı') + '</div><canvas id="plA" aria-label="Yapı"></canvas>' + (hide ? '<div class="pnote">Yapı gizli. Sağdaki üç görünüşe bak.</div>' : '') +
-    (t.skill === 'katman' ? '<div class="layerbox"><label for="plLayer">Gösterilen katman: <span id="plLayerVal">' + PL.layer + ' / ' + t.maxH + '</span></label><input type="range" id="plLayer" min="1" max="' + t.maxH + '" value="' + PL.layer + '"></div>' : '') + '</div>' +
+    (t.skill === 'katman' ? '<div class="layerbox"><label for="plLayer">Gösterilen katman: <span id="plLayerVal">' + layerText(PL.layer) + '</span></label><input type="range" id="plLayer" min="1" max="' + N + '" value="' + PL.layer + '"></div>' : '') + '</div>' +
     (hasB ? '<div class="pstage"><div class="cap">Senin tahtan</div><canvas id="plB" aria-label="Senin tahtan"></canvas><div class="ed-mini on" id="plTools"></div><div class="ed-toast" id="plToast" role="status"></div></div>' : '') + '</div><div class="play-panel" id="plPanel">' + plPanelHTML() + '</div></div>';
   const vA = PL.vA = new Viewer(plQ('plA'), t.skill !== 'gizli'); vA.cam.zoom = hasB ? 1.05 : 1.25;
   vA.st = { cubes: hide ? [] : t.cubes, yaw: 0, explode: t.skill === 'parca' ? 1 : 0, offsets: t.offsets, maxLayer: t.skill === 'katman' ? PL.layer : null, dim: null }; vA.draw();
@@ -172,7 +172,7 @@ function plBind() {
     if (a === 'who') { const c = activeClass(); SES.who = { id, name: c.students.find(s => s.id === id).name, classId: c.id }; plTask(0); }
     else if (a === 'guest') { const n = (plQ('plGuest').value || '').trim(); if (!n) return; SES.who = { id: null, name: n.slice(0, 60) }; SES.mode = 'code'; plTask(0); }
     else if (a === 'inc' || a === 'dec') { const v = Math.max(0, Math.min(99, (Number(PL.ans[id]) || 0) + (a === 'inc' ? 1 : -1))); PL.ans[id] = v; plQ('pl-' + id).value = v; }
-    else if (a === 'mc') { PL.ans[id] = +t.dataset.j; box.querySelectorAll('.mcopt').forEach((b, k) => b.setAttribute('aria-pressed', String(k === +t.dataset.j))); }
+    else if (a === 'mc') { PL.ans[id] = +t.dataset.j; t.closest('.mc').querySelectorAll('.mcopt').forEach((b, k) => b.setAttribute('aria-pressed', String(k === +t.dataset.j))); }
     else if (a === 'hint') { PL.hint = !PL.hint; if (PL.hint) SES.st[SES.i].hint = true; plPanel(); }
     else if (a === 'check') plCheck();
     else if (a === 'next') plNext();
@@ -192,6 +192,6 @@ function plBind() {
   box.addEventListener('input', e => {
     const f = e.target.dataset && e.target.dataset.plIn;
     if (f) { PL.ans[f] = e.target.value === '' ? undefined : Number(e.target.value); return; }
-    if (e.target.id === 'plLayer') { PL.layer = +e.target.value; PL.vA.st.maxLayer = PL.layer; PL.vA.draw(); plQ('plLayerVal').textContent = PL.layer + ' / ' + PL.t.maxH; }
+    if (e.target.id === 'plLayer') { PL.layer = +e.target.value; PL.vA.st.maxLayer = PL.layer; PL.vA.draw(); plQ('plLayerVal').textContent = layerText(PL.layer); }
   });
 }

@@ -11,7 +11,7 @@ const RP_TIPS = {
   parca: 'Aynı renkli küplerden oluşan parçaları ayırıp her parçada kaç küp olduğunu saydırın; sonra parçaları birleştirip bütünü kurdurun.'
 };
 const rpLevel = (p, n) => n < 2 || p == null ? { t: 'Henüz yeterli veri yok', c: 'none' } : p >= 75 ? { t: 'Güçlü', c: 'ok' } : p >= 50 ? { t: 'Gelişiyor', c: 'mid' } : { t: 'Destek gerekli', c: 'low' };
-function rpCutoff() { if (RP.period === 'all') return ''; const d = new Date(); d.setDate(d.getDate() - +RP.period); return dayStr(d); }
+function rpCutoff() { if (RP.period === 'all') return ''; const d = new Date(); d.setDate(d.getDate() - +RP.period + 1); return dayStr(d); }
 function rpResults(cls) {
   const ids = new Set(cls.students.map(s => s.id)), cut = rpCutoff();
   return DB.results.filter(r => ids.has(r.studentId) && (!cut || r.day >= cut));

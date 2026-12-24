@@ -2,8 +2,8 @@
 /* Bulut katmanı (Supabase REST, bağımlılıksız). config.js boşsa uygulama yerel modda kalır.
    Ana betikteki DB, validDB, uid, saveDB yalnızca çağrı anında kullanılır. */
 const CFG = window.BK_CONFIG || {};
-const CL = { on: !!(CFG.url && CFG.anonKey), sess: null, status: '', ok: true, last: null, timer: 0, busy: false, again: false, listeners: [] };
-const CL_KEY = 'birimkup.auth';
+const CL = { on: !!(CFG.url && CFG.anonKey), sess: null, status: '', ok: true, last: null, lastSync: 0, syncing: null, refreshing: null, timer: 0, busy: false, again: false, listeners: [] };
+const CL_KEY = 'birimkup.auth', CL_LAST = 'birimkup.sync';
 const CL_TABLES = ['classes', 'students', 'results', 'tasks', 'works'];
 const clUrl = () => String(CFG.url || '').replace(/\/+$/, '');
 function clSet(status, ok) { CL.status = status; CL.ok = ok !== false; CL.listeners.forEach(f => { try { f(); } catch (e) { } }); }
@@ -26,8 +26,9 @@ function clRestore() { try { const s = JSON.parse(localStorage.getItem(CL_KEY) |
 async function clToken() {
   const s = CL.sess; if (!s) throw new Error('Oturum yok');
   if (s.exp - Date.now() > 60000) return s.access;
-  const d = await clFetch('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: s.refresh } });
-  clStore(clTake(d)); return CL.sess.access;
+  /* Yenileme anahtarı tek kullanımlıktır: eşzamanlı istekler aynı yenilemeyi bekler */
+  if (!CL.refreshing) CL.refreshing = clFetch('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: s.refresh } }).then(d => clStore(clTake(d))).finally(() => { CL.refreshing = null; });
+  await CL.refreshing; return CL.sess.access;
 }
 async function clLogin(email, pw) { const d = await clFetch('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: pw } }); clStore(clTake(d)); }
 async function clSignup(email, pw) {
@@ -69,14 +70,36 @@ async function clPullAll() {
   }
   return rows;
 }
-/* Girişten sonra: buluttaki veriyi al. Bulut boşsa ve yerelde gerçek veri varsa aktarmayı teklif et */
-async function clSync() {
-  clSet('Eşitleniyor…');
-  const rows = await clPullAll(), empty = !rows.classes.length && !rows.tasks.length && !rows.works.length;
-  CL.cloudEmpty = empty;
-  if (empty) { CL.last = clSnap({ classes: {}, students: {}, results: {}, tasks: {}, works: {} }); clSet('Bulut boş'); return { empty: true }; }
-  const db = clBuild(rows, DB.active); Object.keys(DB).forEach(k => delete DB[k]); Object.assign(DB, db);
-  CL.last = clSnap(clRows(DB)); saveLocalOnly(); clSet('Eşitlendi'); return { empty: false };
+/* Son eşitlenen durum tarayıcıda da tutulur: çevrimdışı yapılan değişiklikler sayfa yenilense de bulunur */
+function clSaveLast() { try { if (CL.sess && CL.last) localStorage.setItem(CL_LAST, JSON.stringify({ uid: CL.sess.uid, last: CL.last })); } catch (e) { } }
+function clStored() { try { const s = JSON.parse(localStorage.getItem(CL_LAST) || 'null'); return s && s.last && CL_TABLES.every(t => s.last[t]) ? s : null; } catch (e) { return null; } }
+const clStoredLast = u => { const s = clStored(); return s && s.uid === u ? s.last : null; };
+/* Üç yönlü birleştirme: buluttaki satırlar + son eşitlemeden beri bu tarayıcıda değişenler */
+function clMerge(remote, local, base) {
+  const m = {}, now = clSnap(local);
+  CL_TABLES.forEach(t => {
+    m[t] = Object.assign({}, remote[t]);
+    Object.keys(local[t]).forEach(id => { if (now[t][id] !== base[t][id]) m[t][id] = local[t][id]; });
+    Object.keys(base[t]).forEach(id => { if (!(id in local[t])) delete m[t][id]; });
+  });
+  Object.keys(m.students).forEach(id => { if (!m.classes[m.students[id].class_id]) delete m.students[id]; });
+  Object.keys(m.results).forEach(id => { if (!m.students[m.results[id].student_id]) delete m.results[id]; });
+  return m;
+}
+/* Buluttaki veriyi alır, yerel değişikliklerle birleştirir. extra: hesapta olmayan yerel veri (yalnızca ilk girişte) */
+function clSync() { if (!CL.syncing) CL.syncing = clSyncRun().finally(() => { CL.syncing = null; }); return CL.syncing; }
+async function clSyncRun() {
+  while (CL.busy) await new Promise(r => setTimeout(r, 100));
+  CL.busy = true; clSet('Eşitleniyor…');
+  try {
+    const rows = await clPullAll(), vals = o => CL_TABLES.reduce((a, t) => { a[t] = Object.values(o[t]); return a; }, {});
+    const remote = clRows(clBuild(rows, null)), base = CL.last || clStoredLast(CL.sess.uid), st = clStored();
+    const extra = base ? null : clExtra(DB, remote, st && st.last);
+    const db = clBuild(vals(base ? clMerge(remote, clRows(DB), base) : remote), DB.active);
+    Object.keys(DB).forEach(k => delete DB[k]); Object.assign(DB, db); taskCache.clear();
+    CL.last = clSnap(remote); CL.lastSync = Date.now(); saveLocalOnly(); clSaveLast(); clSet('Eşitlendi');
+    CL.again = true; return { extra };
+  } finally { CL.busy = false; if (CL.again) { CL.again = false; clQueue(); } }
 }
 function saveLocalOnly() { try { localStorage.setItem(LS_KEY, JSON.stringify(DB)); } catch (e) { } }
 
@@ -100,12 +123,41 @@ async function clPush() {
     }
     clSet('Kaydedildi');
   } catch (e) { clSet('Kaydedilemedi: ' + e.message, false); }
-  CL.busy = false; if (CL.again) { CL.again = false; clQueue(); }
+  clSaveLast(); CL.busy = false; if (CL.again) { CL.again = false; clQueue(); }
 }
 function clQueue() { if (!clAuthed() || !CL.last) return; clearTimeout(CL.timer); CL.timer = setTimeout(clPush, 1200); }
 async function clFlush() { clearTimeout(CL.timer); while (CL.busy) await new Promise(r => setTimeout(r, 100)); await clPush(); }
-/* Yereldeki verinin tamamını buluta taşı (bulut boşken) */
-async function clUploadLocal() { CL.last = clSnap({ classes: {}, students: {}, results: {}, tasks: {}, works: {} }); CL.cloudEmpty = false; await clPush(); }
+/* Girişten önce bu tarayıcıda tutulan, hesapta olmayan veri (örnek sınıf ve başka hesaba ait satırlar hariç) */
+function clExtra(db, remote, foreign) {
+  const own = (t, id) => !remote[t][id] && !(foreign && foreign[t] && foreign[t][id]);
+  const classes = db.classes.filter(c => !c.demo && own('classes', c.id)), cid = new Set(classes.map(c => c.id));
+  const tasks = {}; Object.keys(db.tasks || {}).forEach(id => { if (own('tasks', id)) tasks[id] = db.tasks[id]; });
+  const x = { classes, results: db.results.filter(r => cid.has(r.classId)), tasks, works: (db.works || []).filter(w => own('works', w.id)) };
+  return classes.length || Object.keys(tasks).length || x.works.length ? JSON.parse(JSON.stringify(x)) : null;
+}
+/* Yerel veriyi yeni kimliklerle hesaba ekler; kimlikler tüm hesaplarda benzersiz olmalıdır */
+function clAdopt(x) {
+  const m = {}, nid = (p, id) => m[p + id] || (m[p + id] = uid(p));
+  x.classes.forEach(c => DB.classes.push({ id: nid('c', c.id), name: c.name, demo: false, students: c.students.map(s => ({ id: nid('s', s.id), name: s.name })) }));
+  x.results.forEach(r => { if (m['s' + r.studentId]) DB.results.push(Object.assign({}, r, { id: uid('r'), classId: nid('c', r.classId), studentId: nid('s', r.studentId) })); });
+  Object.keys(x.tasks).forEach(id => { if (!DB.tasks[id]) DB.tasks[id] = x.tasks[id]; });
+  x.works.forEach(w => DB.works.push(Object.assign({}, w, { id: uid('w') })));
+  if (!DB.active && DB.classes[0]) DB.active = DB.classes[0].id;
+  taskCache.clear(); saveDB();
+}
+/* Çıkış: bekleyen değişiklikleri gönderir, sonra öğrenci verisini bu bilgisayardan siler.
+   Gönderilemezse false döner ve oturum açık kalır; force ile yine de çıkılır. */
+async function clSignOut(force) {
+  if (!force) { await clFlush(); if (!CL.ok || !CL.last) return false; }
+  clLogout(); try { localStorage.removeItem(CL_LAST); } catch (e) { }
+  DB = seedDB(); taskCache.clear(); saveLocalOnly(); return true;
+}
+/* Sonuç sayfaları açılınca öğrencilerin gönderdiği yeni sonuçları getirir */
+function clRefresh() {
+  if (!clAuthed() || Date.now() - CL.lastSync < 15000) return;
+  const page = UI.page; clSync().then(() => { if (UI.page === page) render(); }, e => clSet('Çevrimdışı: ' + e.message, false));
+}
+window.addEventListener('online', () => { if (clAuthed()) clSync().catch(() => { }); });
 
 /* ----- Bulut etkinlik kodu + öğrenci işlemleri ----- */
 const CL_ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -122,11 +174,13 @@ async function clMakeActivity(classId, set) {
 }
 const clGetActivity = code => clFetch('/rest/v1/rpc/get_activity', { method: 'POST', body: { p_code: String(code).trim() } });
 const clSubmit = (code, name, results) => clFetch('/rest/v1/rpc/submit_activity', { method: 'POST', body: { p_code: String(code).trim(), p_name: name, p_results: results } });
+const clOpenActivities = () => clReq('/rest/v1/activities?select=code,class_id,set,created_at&closed=eq.false&order=created_at.desc&limit=20');
 async function clCloseActivity(code) { await clReq('/rest/v1/activities?code=eq.' + encodeURIComponent(code), { method: 'PATCH', body: { closed: true }, headers: { Prefer: 'return=minimal' } }); }
 
 /* Başlangıç: kayıtlı oturum varsa sessizce eşitle */
 async function clInit() {
   if (!CL.on) return;
   clRestore(); if (!CL.sess) return;
-  try { await clToken(); await clSync(); } catch (e) { if (e.status === 400 || e.status === 401) clLogout(); else clSet('Çevrimdışı: ' + e.message, false); }
+  CL.last = clStoredLast(CL.sess.uid); /* bağlantı yokken yapılan değişiklikler de izlensin */
+  try { await clToken(); CLU.extra = (await clSync()).extra; } catch (e) { if (e.status === 400 || e.status === 401) clLogout(); else clSet('Çevrimdışı: ' + e.message, false); }
 }

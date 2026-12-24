@@ -1,4 +1,9 @@
-<!-- Birim Küp Öğretmen Paneli · sürüm 2: serbest tahta editörü ve görev düzenleme -->
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Birim Küp Öğretmen Paneli -->
 <title>Birim Küp Öğretmen Paneli</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -151,6 +156,8 @@ html.pres-open,html.pres-open body{overflow:hidden}
   padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
 .pres.clean{grid-template-columns:minmax(0,1fr)}
 .pres.clean .side{display:none}
+.stage-prompt{display:none;position:absolute;left:12px;right:170px;top:12px;z-index:1;padding:12px 16px;border-radius:12px;background:var(--surface);border:1px solid var(--line);font:700 clamp(18px,2.2vw,30px)/1.3 var(--font-display)}
+.pres.clean .stage-prompt{display:block}
 .stage{position:relative;min-width:0;min-height:0;background:var(--stage);overflow:hidden}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 .stage canvas:active{cursor:grabbing}
@@ -197,12 +204,16 @@ html.pres-open,html.pres-open body{overflow:hidden}
   .bar .track{grid-column:1 / -1;order:3}
   .pres{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,44%) minmax(0,1fr)}
   .side{border-left:0;border-top:1px solid var(--line)}
+  nav{flex-wrap:wrap;margin-left:0}
+  nav a{padding:7px 10px}
 }
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 </style>
 <link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="student.css">
 <link rel="stylesheet" href="report.css">
+</head>
+<body>
 
 <header class="topbar">
   <div class="wrap">
@@ -232,6 +243,7 @@ html.pres-open,html.pres-open body{overflow:hidden}
   <div class="stage" id="stage">
     <canvas id="pcv" aria-label="Üç boyutlu küp yapısı"></canvas>
     <div class="stage-note" id="stageNote" hidden></div>
+    <div class="stage-prompt" id="stagePrompt"></div>
     <div class="stage-tools" role="group" aria-label="Bakış açısı">
       <button class="btn" data-act="cam" data-v="corner">Köşe</button>
       <button class="btn" data-act="cam" data-v="top">Üstten</button>
@@ -462,6 +474,8 @@ function makeTask(id) {
   if (skill === 'parca' && !t.offsets) { t.parts = 1; t.offsets = [[0, 0, 0]]; }
   return t;
 }
+/* Katman çubuğu hep 1–5 aralığındadır; yapının yüksekliğini (cevabı) ele vermez */
+const layerText = n => n >= N ? 'tümü' : n === 1 ? '1. katman' : '1–' + n + '. katman';
 const layerCounts = t => { const a = Array(t.maxH).fill(0); t.cubes.forEach(c => a[c.y]++); return a; };
 
 /* ===================== Çizim motoru (Canvas 2D, bağımlılık yok) ===================== */
@@ -738,9 +752,9 @@ function viewsOf(t, hint, rev) {
 const LS_KEY = 'birimkup.v1';
 let storageOk = true;
 function seedDB() {
-  const rng = mulberry32(7);
+  const rng = mulberry32(7), pre = uid('d'); /* kimlikler tarayıcılar arasında çakışmasın */
   const names = ['Elif Y.', 'Mert K.', 'Zeynep A.', 'Ali Can D.', 'Defne S.', 'Kerem T.', 'Ece B.', 'Yusuf M.'];
-  const students = names.map((n, i) => ({ id: 's' + (i + 1), name: n }));
+  const students = names.map((n, i) => ({ id: pre + 's' + (i + 1), name: n }));
   const results = []; const today = new Date();
   students.forEach(s => {
     const base = 0.45 + rng() * 0.4;
@@ -754,11 +768,11 @@ function seedDB() {
         const outcome = r < pd ? 'd' : r < pd + 0.2 ? 'y' : 'x';
         const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (wk * 7 + ri(rng, 0, 4)));
         const level = ri(rng, 1, 2);
-        results.push({ id: 'r' + results.length, studentId: s.id, classId: 'c1', taskId: sk.key + '.' + level + '.' + ri(rng, 1, BANK), skill: sk.key, level, outcome, day: dayStr(d) });
+        results.push({ id: pre + 'r' + results.length, studentId: s.id, classId: pre + 'c1', taskId: sk.key + '.' + level + '.' + ri(rng, 1, BANK), skill: sk.key, level, outcome, day: dayStr(d) });
       }
     });
   });
-  return { v: 1, classes: [{ id: 'c1', name: '3-A', demo: true, students }], results, active: 'c1', tasks: {}, works: [] };
+  return { v: 1, classes: [{ id: pre + 'c1', name: '3-A', demo: true, students }], results, active: pre + 'c1', tasks: {}, works: [] };
 }
 function validDB(d) {
   return d && Array.isArray(d.classes) && Array.isArray(d.results) &&
@@ -769,11 +783,11 @@ function loadDB() {
   try { const s = localStorage.getItem(LS_KEY); if (s) { const d = JSON.parse(s); if (validDB(d)) return d; } } catch (e) { storageOk = false; }
   return seedDB();
 }
+const uid = p => p + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36);
 let DB = loadDB();
 if (!DB.tasks) DB.tasks = {};
 if (!DB.works) DB.works = [];
 function saveDB() { try { localStorage.setItem(LS_KEY, JSON.stringify(DB)); } catch (e) { storageOk = false; } if (typeof clQueue === 'function') clQueue(); }
-const uid = p => p + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
 const activeClass = () => DB.classes.find(c => c.id === DB.active) || DB.classes[0] || null;
 function agg(rs) { const o = {}; SKILLS.forEach(s => { o[s.key] = { n: 0, sc: 0 }; }); rs.forEach(r => { const a = o[r.skill]; if (a) { a.n++; a.sc += SC[r.outcome]; } }); return o; }
 const pct = a => a.n ? Math.round(a.sc / a.n * 100) : null;
@@ -803,10 +817,11 @@ function taskIds() {
   const levels = UI.level ? [UI.level] : [1, 2, 3];
   const ids = [];
   skills.forEach(s => levels.forEach(l => { for (let i = 1; i <= BANK; i++) ids.push(s + '.' + l + '.' + i); }));
+  const moved = id => { const d = DB.tasks && DB.tasks[id]; return !!d && !(skills.includes(d.skill) && levels.includes(d.level)); };
   const gen = UI.generated.filter(id => { const p = parseId(id); return skills.includes(p.skill) && levels.includes(p.level); });
   const known = new Set(ids.concat(gen));
   const cust = Object.keys(DB.tasks || {}).filter(id => !known.has(id) && skills.includes(DB.tasks[id].skill) && levels.includes(DB.tasks[id].level));
-  return cust.concat(gen, ids);
+  return cust.concat(gen, ids).filter(id => !moved(id));
 }
 const taskLabel = id => { const d = DB.tasks && DB.tasks[id]; if (d && d.title) return d.title; return SKILL_BY[parseId(id).skill].name; };
 
@@ -846,7 +861,7 @@ function pageClasses() {
       '<details><summary>Listeden toplu ekle</summary><p class="note">Her satıra bir öğrenci yazın.</p><textarea id="stuBulk" placeholder="Ayşe Y.&#10;Mehmet K."></textarea><button class="btn" data-act="bulk">Listeyi ekle</button></details>' +
       '<div style="margin-top:18px"><button class="btn danger small" data-act="delclass">' + (UI.confirm === 'cls:' + cur.id ? 'Sınıfı sil, emin misiniz?' : 'Sınıfı sil') + '</button></div>';
   }
-  const backup = '<section class="panel"><h2>Yedek</h2><p class="note">' + (storageOk ? 'Veriler yalnızca bu tarayıcıda saklanır. Başka bir bilgisayara taşımak veya güvene almak için yedek alın.' : 'Bu tarayıcı kayıt tutmuyor. Çalışmanızı kaybetmemek için yedek alın.') + '</p>' +
+  const backup = '<section class="panel"><h2>Yedek</h2><p class="note">' + (clAuthed() ? 'Veriler hesabınızda (bulutta) saklanır. Ek güvence için yedek alabilirsiniz.' : storageOk ? 'Veriler yalnızca bu tarayıcıda saklanır. Başka bir bilgisayara taşımak veya güvene almak için yedek alın.' : 'Bu tarayıcı kayıt tutmuyor. Çalışmanızı kaybetmemek için yedek alın.') + '</p>' +
     '<div class="chips" style="margin-top:12px"><button class="btn" data-act="backup">Yedeği göster</button><button class="btn" data-act="restoreopen">Yedekten yükle</button></div>' +
     (UI.backupOpen ? '<div style="margin-top:12px"><textarea id="backupText" readonly aria-label="Yedek metni">' + esc(UI.backupText) + '</textarea><button class="btn small" data-act="copybackup" style="margin-top:8px">Kopyala</button> <span class="note" id="copyMsg"></span></div>' : '') +
     (UI.restoreOpen ? '<div style="margin-top:12px"><p class="note">Yedek metnini yapıştırın veya dosya seçin.</p><textarea id="restoreText" aria-label="Yüklenecek yedek"></textarea><div class="chips" style="margin-top:8px"><input type="file" id="restoreFile" accept=".json,application/json"><button class="btn danger" data-act="restore">' + (UI.confirm === 'restore' ? 'Mevcut veriler silinecek. Onaylıyorum' : 'Yükle') + '</button></div><p class="note" id="restoreMsg"></p></div>' : '') + '</section>';
@@ -909,6 +924,7 @@ function route() {
   UI.confirm = '';
   render();
   window.scrollTo(0, 0);
+  if (UI.page === 'gelisim' || UI.page === 'rapor') clRefresh();
 }
 function newTaskId() {
   const skill = UI.skill === 'all' ? SKILLS[Math.floor(Math.random() * SKILLS.length)].key : UI.skill;
@@ -987,11 +1003,11 @@ document.getElementById('app').addEventListener('keydown', e => {
 });
 
 /* ===================== Sunum modu ===================== */
-const P = { ids: [], i: 0, rev: false, hint: false, layer: 1, t: null, viewer: null, back: null };
+const P = { evalOpen: false, ids: [], i: 0, rev: false, hint: false, layer: 1, t: null, viewer: null, back: null };
 const $ = id => document.getElementById(id);
 function ensureViewer() { if (!P.viewer) P.viewer = new Viewer($('pcv'), true); return P.viewer; }
 function openPres(ids, i, from) {
-  P.ids = ids; P.i = i; P.back = from || null;
+  P.evalOpen = false; P.ids = ids; P.i = i; P.back = from || null;
   $('pres').hidden = false; $('pres').classList.remove('clean'); $('pShow').hidden = true;
   document.documentElement.classList.add('pres-open');
   const v = ensureViewer(); v.resize();
@@ -1005,9 +1021,9 @@ function closePres() {
   if (UI.page === 'gelisim') render();
 }
 function setTask() {
-  const t = getTask(P.ids[P.i]); P.t = t; P.rev = false; P.hint = false; P.layer = t.maxH;
+  const t = getTask(P.ids[P.i]); P.t = t; P.rev = false; P.hint = false; P.layer = N;
   const v = ensureViewer();
-  v.st = { cubes: hideCubes(t) ? [] : t.cubes, yaw: 0, explode: 0, offsets: t.offsets, maxLayer: t.skill === 'katman' ? t.maxH : null, dim: null };
+  v.st = { cubes: hideCubes(t) ? [] : t.cubes, yaw: 0, explode: 0, offsets: t.offsets, maxLayer: t.skill === 'katman' ? N : null, dim: null };
   Object.keys(v.tok).forEach(k => { v.tok[k]++; });
   v.goCam({ a: DEF_CAM.a, e: DEF_CAM.e, zoom: 1.1 }, 450);
   v.draw();
@@ -1019,9 +1035,10 @@ function renderPanel() {
   const t = P.t, L = LEVELS[t.level - 1];
   const note = $('stageNote');
   if (hideCubes(t) && !P.rev) { note.hidden = false; note.textContent = 'Yapı gizli. Üç görünüşe bakarak kurun.'; } else note.hidden = true;
-  const layer = t.skill === 'katman' ? '<div class="layerbox"><label for="pLayer">Gösterilen katman: <span id="pLayerVal">' + P.layer + ' / ' + t.maxH + '</span></label><input type="range" id="pLayer" min="1" max="' + t.maxH + '" value="' + P.layer + '"></div>' : '';
+  const layer = t.skill === 'katman' ? '<div class="layerbox"><label for="pLayer">Gösterilen katman: <span id="pLayerVal">' + layerText(P.layer) + '</span></label><input type="range" id="pLayer" min="1" max="' + N + '" value="' + P.layer + '"></div>' : '';
+  $('stagePrompt').textContent = promptOf(t);
   $('sideBody').innerHTML =
-    '<div class="p-meta"><span class="pill l' + t.level + '">Seviye ' + t.level + ' · ' + L.age + '</span><span>' + esc(SKILL_BY[t.skill].name) + '</span><span>' + t.T + ' küp</span></div>' +
+    '<div class="p-meta"><span class="pill l' + t.level + '">Seviye ' + t.level + ' · ' + L.age + '</span><span>' + esc(SKILL_BY[t.skill].name) + '</span>' + (P.rev ? '<span>' + t.T + ' küp</span>' : '') + '</div>' +
     '<h2 class="p-prompt">' + esc(promptOf(t)) + '</h2>' + layer +
     '<div class="p-actions"><button class="btn" data-act="hint">' + (P.hint ? 'İpucunu gizle' : 'İpucu') + '</button><button class="btn primary" data-act="reveal">' + (P.rev ? 'Cevabı gizle' : 'Cevabı göster') + '</button><button class="btn" data-act="editHere">Düzenle</button></div>' +
     (P.hint ? '<div class="hintbox">' + esc(hintOf(t)) + '</div>' : '') +
@@ -1033,6 +1050,7 @@ function renderPanel() {
 function renderEval() {
   const box = $('evalBox'); if (!box) return;
   const cls = activeClass();
+  if (!P.evalOpen) { box.innerHTML = '<div class="p-actions"><button class="btn" data-act="evalToggle" aria-expanded="false">Değerlendirmeyi aç</button></div><p class="note">Öğrenci adları ve sonuçlar, siz açana kadar ekranda görünmez.</p>'; return; }
   if (!cls) { box.innerHTML = '<h3>Değerlendir</h3><p class="note">Sonuçları kaydetmek için önce bir sınıf ekleyin.</p><a class="btn small" href="#siniflar" data-act="toClasses">Sınıf ekle</a>'; return; }
   const day = dayStr(new Date());
   const marked = cls.students.filter(s => DB.results.some(r => r.studentId === s.id && r.taskId === P.t.id && r.day === day)).length;
@@ -1040,7 +1058,7 @@ function renderEval() {
     const r = DB.results.find(r => r.studentId === s.id && r.taskId === P.t.id && r.day === day), cur = r ? r.outcome : '';
     return '<li><span class="nm">' + esc(s.name) + '</span><span class="seg" role="group" aria-label="' + esc(s.name) + ' sonucu">' + ['d', 'y', 'x'].map(o => '<button class="o-' + o + '" data-act="mark" data-s="' + s.id + '" data-o="' + o + '" aria-pressed="' + (cur === o) + '">' + OUTL[o] + '</button>').join('') + '</span></li>';
   }).join('');
-  box.innerHTML = '<div class="eval-head"><h3>Değerlendir</h3><select id="evClass" aria-label="Sınıf">' + DB.classes.map(c => '<option value="' + c.id + '"' + (c.id === cls.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select></div>' +
+  box.innerHTML = '<div class="eval-head"><h3>Değerlendir</h3><button class="btn small" data-act="evalToggle" aria-expanded="true">Gizle</button><select id="evClass" aria-label="Sınıf">' + DB.classes.map(c => '<option value="' + c.id + '"' + (c.id === cls.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select></div>' +
     '<p class="note">Bugün işaretlenen: ' + marked + ' / ' + cls.students.length + '</p><ul class="eval-list">' + (rows || '<li class="muted">Bu sınıfta öğrenci yok.</li>') + '</ul>';
 }
 function reveal(on) {
@@ -1049,7 +1067,7 @@ function reveal(on) {
   else if (t.skill === 'parca') v.anim('explode', () => v.st.explode, x => { v.st.explode = x; }, on ? 1 : 0, 1100);
   else if (t.skill === 'gizli') { v.st.dim = on ? t.vis : null; if (on) v.goCam({ a: DEF_CAM.a, e: DEF_CAM.e }, 500); v.draw(); }
   else if (t.skill === 'gorunus' && t.variant === 'kur') { v.st.cubes = on ? t.cubes : []; v.draw(); }
-  else if (t.skill === 'katman' && on) { P.layer = t.maxH; v.st.maxLayer = P.layer; v.draw(); }
+  else if (t.skill === 'katman' && on) { P.layer = N; v.st.maxLayer = P.layer; v.draw(); }
   renderPanel();
 }
 $('pres').addEventListener('click', e => {
@@ -1075,13 +1093,14 @@ $('pres').addEventListener('click', e => {
     else DB.results.push({ id: uid('r'), studentId: sid, classId: cls.id, taskId: P.t.id, skill: P.t.skill, level: P.t.level, outcome: o, day });
     saveDB(); renderEval();
   }
+  else if (act === 'evalToggle') { P.evalOpen = !P.evalOpen; renderEval(); }
   else if (act === 'toClasses') { closePres(); }
   else if (act === 'editHere') { const tid = P.t.id; closePres(); edOpenTask(tid); if (location.hash === '#tahta') render(); else location.hash = '#tahta'; }
 });
 $('pres').addEventListener('input', e => {
   if (e.target.id === 'pLayer') {
     P.layer = +e.target.value; const v = ensureViewer(); v.st.maxLayer = P.layer; v.draw();
-    const lab = $('pLayerVal'); if (lab) lab.textContent = P.layer + ' / ' + P.t.maxH;
+    const lab = $('pLayerVal'); if (lab) lab.textContent = layerText(P.layer);
   }
 });
 document.addEventListener('keydown', e => {
@@ -1102,3 +1121,5 @@ window.addEventListener('hashchange', route);
 stuMount(); clMount(); rpMount(); route(); clChipUpdate();
 clInit().then(() => { clChipUpdate(); if (clAuthed()) render(); });
 </script>
+</body>
+</html>

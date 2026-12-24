@@ -24,7 +24,7 @@ function stuPool(skill, level) {
   const skills = skill === 'all' ? SKILLS.map(s => s.key) : [skill], levels = level ? [level] : [1, 2, 3], ids = [];
   skills.forEach(s => levels.forEach(l => { for (let i = 1; i <= BANK; i++) ids.push(s + '.' + l + '.' + i); }));
   Object.keys(DB.tasks).forEach(id => { const d = DB.tasks[id]; if (!ids.includes(id) && skills.includes(d.skill) && levels.includes(d.level)) ids.push(id); });
-  return ids;
+  return ids.filter(id => { const d = DB.tasks[id]; return !d || (skills.includes(d.skill) && levels.includes(d.level)); });
 }
 function stuMakeSet(skill, level, count, title) {
   const ids = shuffle(stuPool(skill, level), mulberry32((Date.now() & 0x7fffffff) || 1)).slice(0, count);
@@ -46,6 +46,13 @@ function stuBegin(set, who, mode) {
 function stuEndSession() { SES.set = null; SES.defs = null; SES.who = null; SES.st = []; taskCache.clear(); }
 
 /* ----- Sorular ----- */
+/* Ekranda çözerken kâğıt ya da fiziksel parça gerektiren hazır yönergelerin karşılığı */
+function stuPrompt(t) {
+  if (t.prompt) return t.prompt;
+  if (t.skill === 'gorunus' && t.variant === 'cizim') return 'Yapıya üstten, önden ve sağdan bakınca ne görürsün? Doğru şekilleri seç.';
+  if (t.skill === 'parca') return 'Bu yapı renkli parçalardan oluşuyor. Her parçada kaç küp var?';
+  return promptOf(t);
+}
 const boardH = st => st.map(col => col.map(a => a.length));
 function stuQuestions(t) {
   const q = [], num = (id, label, answer, extra) => q.push(Object.assign({ k: 'num', id, label, answer }, extra || {}));
@@ -105,6 +112,8 @@ function stuResults(onlyDone) {
   }).filter(Boolean);
 }
 function stuSaveLocal(results) {
+  /* Aynı gün aynı görev yeniden çözülürse son sonuç geçerlidir (bulut ve kod yolundaki kuralla aynı) */
+  DB.results = DB.results.filter(x => !results.some(r => x.studentId === SES.who.id && x.taskId === r.taskId && x.day === r.day));
   results.forEach(r => DB.results.push(Object.assign({ id: uid('r'), studentId: SES.who.id, classId: SES.who.classId }, r)));
   saveDB();
 }
@@ -117,7 +126,7 @@ function stuImport(text, cls) {
     const d = stuUnpack('BS1', line);
     if (!d || !Array.isArray(d.results) || typeof d.name !== 'string') { out.bad++; return; }
     const nm = d.name.trim().slice(0, 60); if (!nm) { out.bad++; return; }
-    let s = cls.students.find(x => x.name.trim().toLowerCase() === nm.toLowerCase());
+    let s = cls.students.find(x => x.name.trim().toLocaleLowerCase('tr') === nm.toLocaleLowerCase('tr'));
     if (!s) { s = { id: uid('s'), name: nm }; cls.students.push(s); }
     touched.add(s.id);
     d.results.forEach(r => {
